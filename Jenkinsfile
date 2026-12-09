@@ -1,41 +1,67 @@
+
 pipeline {
     agent any
- 
+
+    parameters {
+        choice(
+            name: 'DEPLOY_ENV',
+            choices: ['dev', 'stg', 'prod'],
+            description: 'Choose deployment environment'
+        )
+    }
+
     environment {
-        APP_NAME = 'app-hello-nti' 
-        REPO_URL = "https://github.com/MohamedMagdy840/jenkins-repo.git"
+        APP_NAME = 'app-hello-nti'
+        REPO_URL = 'https://github.com/MohamedMagdy840/jenkins-repo.git'
     }
 
     stages {
+
         stage('Getting Repo files') {
             steps {
-                git branch: "main", credentialsId: 'jenkins-token', url: "${REPO_URL}"
+                checkout scm
             }
         }
 
         stage('Build Docker Image') {
             steps {
-                script {
-                    sh """
-                        docker build -t ${APP_NAME}:${BUILD_NUMBER} .
-                    """
-                }
+                sh """
+                    docker build -t ${APP_NAME}:${BUILD_NUMBER} .
+                """
             }
         }
 
         stage('Push Docker Image') {
             steps {
                 script {
-                    withCredentials([usernamePassword(credentialsId: 'docker', usernameVariable: 'DOCKER_USERNAME', passwordVariable: 'DOCKER_PASSWORD')]) {
+                    withCredentials([
+                        usernamePassword(
+                            credentialsId: 'docker',
+                            usernameVariable: 'DOCKER_USERNAME',
+                            passwordVariable: 'DOCKER_PASSWORD'
+                        )
+                    ]) {
 
-                        sh """
-                            echo ${DOCKER_PASSWORD} | docker login -u ${DOCKER_USERNAME} --password-stdin
+                        def imageName = "${APP_NAME}-${params.DEPLOY_ENV}"
 
-                            docker tag ${APP_NAME}:${BUILD_NUMBER} ${DOCKER_USERNAME}/${APP_NAME}:${BUILD_NUMBER}
+                        withEnv(["IMAGE_NAME=${imageName}"]) {
+                            sh '''
+                                echo "$DOCKER_PASSWORD" | docker login \
+                                    -u "$DOCKER_USERNAME" --password-stdin
 
-                            docker push ${DOCKER_USERNAME}/${APP_NAME}:${BUILD_NUMBER}
-                        """
+                                docker tag $APP_NAME:$BUILD_NUMBER \
+                                    $DOCKER_USERNAME/$IMAGE_NAME:$BUILD_NUMBER
 
+                                docker tag $APP_NAME:$BUILD_NUMBER \
+                                    $DOCKER_USERNAME/$IMAGE_NAME:latest
+
+                                docker push $DOCKER_USERNAME/$IMAGE_NAME:$BUILD_NUMBER
+
+                                docker push $DOCKER_USERNAME/$IMAGE_NAME:latest
+
+                                docker logout
+                            '''
+                        }
                     }
                 }
             }
@@ -43,13 +69,28 @@ pipeline {
 
         stage('Run Docker Container') {
             steps {
-                script {
-                    sh """
-                        docker run -p 5000:5000 --name "${APP_NAME}"-"main"-${BUILD_NUMBER} -d ${APP_NAME}:${BUILD_NUMBER}
-                        docker ps
-                    """
-                }
+                sh """
+                    docker run -p 5000:5000 \
+                    --name ${APP_NAME}-${params.DEPLOY_ENV}-${BUILD_NUMBER} \
+                    -d ${APP_NAME}:${BUILD_NUMBER}
+
+                    docker ps
+                """
             }
+        }
+    }
+
+    post {
+        success {
+            echo "Successfully deployed ${APP_NAME} to ${params.DEPLOY_ENV}"
+        }
+
+        failure {
+            echo "Pipeline failed!"
+        }
+
+        always {
+            echo "Pipeline execution finished."
         }
     }
 }
